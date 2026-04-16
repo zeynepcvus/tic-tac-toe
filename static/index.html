@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Tic-Tac-Toe — Minimax AI</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    background: #6c47c4;
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+  }
+
+  .container {
+    background: #fff;
+    border-radius: 16px;
+    padding: 32px 28px;
+    max-width: 440px;
+    width: 100%;
+    box-shadow: 0 4px 24px rgba(0,0,0,0.08);
+  }
+
+  h1 {
+    font-size: 20px;
+    font-weight: 600;
+    text-align: center;
+    color: #1a1a1a;
+    margin-bottom: 4px;
+  }
+
+  .subtitle {
+    text-align: center;
+    font-size: 13px;
+    color: #888;
+    margin-bottom: 24px;
+  }
+
+  /* Board */
+  .board {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    margin-bottom: 20px;
+  }
+
+  .cell {
+    aspect-ratio: 1;
+    background: #f8f8f8;
+    border: 1.5px solid #e0e0e0;
+    border-radius: 10px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 42px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: background 0.15s, transform 0.1s;
+    user-select: none;
+  }
+
+  .cell:hover:not(.taken) { background: #eef2ff; transform: scale(1.02); }
+  .cell.taken { cursor: default; }
+  .cell.x { color: #4f46e5; }
+  .cell.o { color: #dc2626; }
+  .cell.winner { background: #fef9c3; border-color: #fbbf24; }
+  .cell.ai-last { animation: pop 0.25s ease; }
+
+  @keyframes pop {
+    0%   { transform: scale(0.7); opacity: 0.4; }
+    70%  { transform: scale(1.1); }
+    100% { transform: scale(1); opacity: 1; }
+  }
+
+  /* Status message */
+  .status {
+    text-align: center;
+    font-size: 15px;
+    font-weight: 500;
+    color: #1a1a1a;
+    min-height: 24px;
+    margin-bottom: 16px;
+  }
+
+  /* New game button */
+  .btn-reset {
+    width: 100%;
+    padding: 11px;
+    background: #4f46e5;
+    color: #fff;
+    border: none;
+    border-radius: 10px;
+    font-size: 15px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 0.15s;
+    margin-bottom: 20px;
+  }
+  .btn-reset:hover { background: #4338ca; }
+
+  /* Stats box */
+  .stats-box {
+    background: #f8f8f8;
+    border: 1px solid #e8e8e8;
+    border-radius: 10px;
+    padding: 14px 16px;
+  }
+
+  .stats-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: #555;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    margin-bottom: 10px;
+  }
+
+  .stats-row {
+    display: flex;
+    justify-content: space-between;
+    font-size: 13px;
+    color: #444;
+    padding: 3px 0;
+  }
+
+  .stats-row span:last-child { font-weight: 600; color: #1a1a1a; }
+
+  .bar-wrap {
+    background: #e5e7eb;
+    border-radius: 4px;
+    height: 6px;
+    margin-top: 8px;
+    overflow: hidden;
+  }
+
+  .bar-fill {
+    height: 100%;
+    background: #4f46e5;
+    border-radius: 4px;
+    transition: width 0.6s ease;
+  }
+
+  .efficiency-label {
+    font-size: 12px;
+    color: #22c55e;
+    font-weight: 600;
+    text-align: right;
+    margin-top: 4px;
+  }
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>Tic-Tac-Toe</h1>
+  <p class="subtitle">You are X — AI (O) uses Minimax + Alpha-Beta Pruning</p>
+
+  <div class="board" id="board"></div>
+
+  <div class="status" id="status">Your turn!</div>
+
+  <button class="btn-reset" onclick="resetGame()">New Game</button>
+
+  <div class="stats-box">
+    <div class="stats-title">Alpha-Beta Pruning statistics</div>
+    <div class="stats-row">
+      <span>Minimax nodes</span>
+      <span id="s-minimax">—</span>
+    </div>
+    <div class="stats-row">
+      <span>Alpha-Beta nodes</span>
+      <span id="s-ab">—</span>
+    </div>
+    <div class="stats-row">
+      <span>Prune trigger count</span>
+      <span id="s-prune-events">—</span>
+    </div>
+    <div class="stats-row">
+      <span>Nodes skipped (diff)</span>
+      <span id="s-pruned">—</span>
+    </div>
+    <div class="bar-wrap">
+      <div class="bar-fill" id="s-bar" style="width:0%"></div>
+    </div>
+    <div class="efficiency-label" id="s-eff"></div>
+  </div>
+</div>
+
+<script>
+  let gameState = null;
+  let aiLastMove = null;
+  let disabled = false;
+
+  async function fetchState() {
+    const res = await fetch("/api/state");
+    return res.json();
+  }
+
+  async function loadStats() {
+    try {
+      const res = await fetch("/api/stats");
+      const s = await res.json();
+      document.getElementById("s-minimax").textContent = s.minimax_nodes.toLocaleString();
+      document.getElementById("s-ab").textContent = s.alphabeta_nodes.toLocaleString();
+      document.getElementById("s-pruned").textContent = s.pruned.toLocaleString();
+      document.getElementById("s-prune-events").textContent = s.prune_events.toLocaleString();
+      document.getElementById("s-bar").style.width = s.efficiency + "%";
+      document.getElementById("s-eff").textContent = s.efficiency + "% efficiency gain";
+    } catch(e) {}
+  }
+
+  function renderBoard(state, highlightAI = null) {
+    const boardEl = document.getElementById("board");
+    boardEl.innerHTML = "";
+    state.board.forEach((cell, i) => {
+      const div = document.createElement("div");
+      div.className = "cell";
+      if (cell === 1)  { div.textContent = "X"; div.classList.add("x", "taken"); }
+      if (cell === -1) { div.textContent = "O"; div.classList.add("o", "taken"); }
+      if (state.winning_line && state.winning_line.includes(i)) div.classList.add("winner");
+      if (i === highlightAI) div.classList.add("ai-last");
+      if (cell === 0 && !state.game_over) {
+        div.onclick = () => humanMove(i);
+      }
+      boardEl.appendChild(div);
+    });
+  }
+
+  function renderStatus(state) {
+    const el = document.getElementById("status");
+    if (state.game_over) {
+      if (state.winner === 1)  el.textContent = "You win! 🎉";
+      else if (state.winner === -1) el.textContent = "AI wins!";
+      else el.textContent = "It's a draw!";
+    } else {
+      el.textContent = "Your turn!";
+    }
+  }
+
+  async function humanMove(index) {
+    if (disabled) return;
+    disabled = true;
+
+    const res = await fetch("/api/move", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ index })
+    });
+    const state = await res.json();
+
+    // Find which square the AI played
+    const prev = gameState ? gameState.board : Array(9).fill(0);
+    let aiMove = null;
+    state.board.forEach((cell, i) => {
+      if (cell === -1 && prev[i] !== -1) aiMove = i;
+    });
+
+    gameState = state;
+    renderBoard(state, aiMove);
+    renderStatus(state);
+    await loadStats();
+    disabled = false;
+  }
+
+  async function resetGame() {
+    const res = await fetch("/api/reset", { method: "POST" });
+    gameState = await res.json();
+    aiLastMove = null;
+    renderBoard(gameState);
+    renderStatus(gameState);
+    document.getElementById("s-minimax").textContent = "—";
+    document.getElementById("s-ab").textContent = "—";
+    document.getElementById("s-pruned").textContent = "—";
+    document.getElementById("s-bar").style.width = "0%";
+    document.getElementById("s-eff").textContent = "";
+    disabled = false;
+  }
+
+  // Initial load
+  (async () => {
+    gameState = await fetchState();
+    renderBoard(gameState);
+    renderStatus(gameState);
+  })();
+</script>
+</body>
+</html>
